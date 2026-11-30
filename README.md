@@ -22,7 +22,7 @@
 - [Soal 9 — Sabotase routing di Shigeru](#soal-9--sabotase-routing-di-shigeru)
 - [Soal 10 — Sabotase NAT di Misato dan Gendou](#soal-10--sabotase-nat-di-misato-dan-gendou)
 - [Soal 11 — Blokir ping masuk ke Magi-Casper](#soal-11--blokir-ping-masuk-ke-magi-casper)
-- [Soal 12 — Pemulihan firewall Magi-Casper](#soal-12--pemulihan-firewall-magi-casper)
+- [Soal 12 — Pemulihan firewall Magi-Casper (revisi)](#soal-12--pemulihan-firewall-magi-casper-revisi)
 - [Soal 13 — Firewall Magi-Balthasar](#soal-13--firewall-magi-balthasar)
 - [Soal 14 — Jadwal akses Pen-Pen](#soal-14--jadwal-akses-pen-pen)
 - [Soal 15 — Pembatasan ping Tokyo3-Core](#soal-15--pembatasan-ping-tokyo3-core)
@@ -671,31 +671,42 @@ grep -Fx 'soal11-unit-00-sesudah-5000' /var/log/magi-5000.log
 
 ---
 
-## Soal 12 — Pemulihan firewall Magi-Casper
+## Soal 12 — Pemulihan firewall Magi-Casper (revisi)
 
-[Skrip pemulihan](configs/host/soal12-casper.sh) menjaga policy `INPUT DROP` dan memakai
-chain `SOAL12_CASPER` untuk mengizinkan loopback, balasan `ESTABLISHED,RELATED`, serta koneksi
-baru pada TCP `5000`. ICMP `echo-request` masuk dibuang sebelum aturan conntrack diperiksa.
+[Skrip pemulihan](configs/host/soal12-casper.sh) memulihkan konektivitas Magi-Casper setelah
+`break_fw.sh` dijalankan sambil tetap mempertahankan policy `INPUT DROP`.
 
-Gangguan direproduksi dalam namespace jaringan terisolasi pada Magi-Casper di GNS3. Awalnya TCP
-`5000` dan ping keluar berhasil. Setelah policy `INPUT` pada salinan diubah ke `DROP`, koneksi
-TCP timeout dan ping keluar kehilangan semua balasan. Skrip memulihkan keduanya, mempertahankan
-policy `DROP`, dan tetap membuang ping masuk. Dua kali eksekusi menghasilkan satu jump ke chain
-pemulihan. Snapshot aturan dan rute aktif di luar namespace cocok sebelum dan sesudah uji.
+### Gejala
 
-File `/root/break_fw.sh` belum ditemukan. Reproduksi memakai perubahan policy langsung pada
-salinan terisolasi. Konfigurasi akhir proyek diterapkan lewat `/root/soal12-casper.sh` dan diuji
-ulang dengan trafik antarnode.
+Setelah `/root/break_fw.sh` dijalankan di Magi-Casper (`Script sudah dirusak`), ping keluar ke
+`deb.debian.org` gagal resolve (`Temporary failure in name resolution`), ping keluar ke `Unit-00`
+(`10.82.4.68`) mengalami 100% packet loss, dan koneksi TCP `5000` dari `Unit-00` mengalami timeout.
 
-| Verifikasi di GNS3 | Hasil |
-|:---|:---|
-| Policy `INPUT` Magi-Casper | `DROP`, dengan satu jump ke `SOAL12_CASPER` |
-| Unit-00 → Magi-Casper, TCP `5000` | Pesan `soal12-unit-00-casper-5000` tercatat di `/var/log/magi-5000.log` |
-| Unit-00 → Magi-Casper, ping | 0/2 balasan. Counter `DROP` mencatat 2 paket. |
-| Magi-Casper → Unit-00, ping | 2/2 balasan |
+### Diagnosis
 
-Uji ulang setelah reproduksi di GNS3 mencatat pesan `soal12-reverify-unit-casper` pada Casper.
-Ping Unit-00 ke Casper mendapat 0/1 balasan dan arah sebaliknya mendapat 1/1 balasan.
+Pemeriksaan `iptables -S INPUT` dan `iptables -S OUTPUT` menemukan tiga perubahan dari `break_fw.sh`:
+
+1. Policy `INPUT` diubah menjadi `DROP` tanpa aturan `ESTABLISHED,RELATED` dan tanpa izin TCP `5000`, sehingga koneksi baru ke layanan MAGI dan balasan koneksi keluar tertahan.
+2. `INPUT` ditambah `-A INPUT -p icmp -j DROP` untuk seluruh tipe ICMP, termasuk `echo-reply` yang dibutuhkan oleh ping keluar dari Casper.
+3. `OUTPUT` ditambah `-A OUTPUT -p udp --dport 53 -j DROP`, memblokir kueri DNS keluar sehingga resolusi domain gagal.
+
+### Perbaikan
+
+[Skrip Soal 12](configs/host/soal12-casper.sh) menghapus aturan blokir DNS pada `OUTPUT` serta
+blokir ICMP menyeluruh pada `INPUT`, memastikan policy `OUTPUT ACCEPT`, lalu memasang chain
+`SOAL12_CASPER` di baris pertama `INPUT` dengan policy `INPUT DROP`. Chain tersebut mengizinkan `lo`,
+membuang ICMP `echo-request` masuk sebelum conntrack, lalu mengizinkan `ESTABLISHED,RELATED` dan
+koneksi `NEW` pada TCP `5000`.
+
+### Uji ulang
+
+| Skenario uji | Sesudah `break_fw.sh` | Sesudah `soal12-casper.sh` |
+|:---|:---|:---|
+| Policy `INPUT` / `OUTPUT` | `INPUT DROP` + blokir `icmp` & `udp/53` | `INPUT DROP` (jump `SOAL12_CASPER`), `OUTPUT ACCEPT` |
+| Magi-Casper → `deb.debian.org` | `Temporary failure in name resolution` | 2/2 balasan ping (`0% loss`) |
+| Magi-Casper → `Unit-00` (`10.82.4.68`) | 0/2 balasan (`100% loss`) | 2/2 balasan (`0% loss`) |
+| `Unit-00` → Magi-Casper, TCP `5000` | Timeout | Pesan `soal12-unit-00-casper-5000` tercatat di `/var/log/magi-5000.log` |
+| `Unit-00` → Magi-Casper, ping | — | 0/2 balasan (`DROP` `SOAL12_CASPER` naik menjadi 14 paket) |
 
 ![Aturan iptables dan counter SOAL12_CASPER](assets/soal12-casper-iptables.png)
 

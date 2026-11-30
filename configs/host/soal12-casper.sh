@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 
+# Hapus aturan sabotase DNS keluar dan blokir seluruh ICMP pada INPUT.
+while iptables -w 5 -D OUTPUT -p udp --dport 53 -j DROP 2>/dev/null; do :; done
+while iptables -w 5 -D INPUT -p icmp -j DROP 2>/dev/null; do :; done
+iptables -w 5 -P OUTPUT ACCEPT
+
 chain=SOAL12_CASPER
 if ! iptables -w 5 -S "$chain" >/dev/null 2>&1; then
     iptables -w 5 -N "$chain"
