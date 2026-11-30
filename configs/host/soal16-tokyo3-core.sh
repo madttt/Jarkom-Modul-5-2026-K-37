@@ -33,9 +33,7 @@ group=16016
 file="/var/log/soal16-scan.log"
 sync=1
 EOF
-if [ -e "$conf" ]; then
-    cmp "$staged" "$conf"
-else
+if ! cmp -s "$staged" "$conf" 2>/dev/null; then
     install -m 600 "$staged" "$conf"
 fi
 
@@ -46,8 +44,13 @@ if ! [ -s "$pidfile" ] || ! ps -p "$(cat "$pidfile")" -o args= | grep -Fq "$conf
 fi
 
 if [ -z "$(ss -H -ltn 'sport = :80')" ]; then
-    nohup nc.openbsd -d -k -l 80 </dev/null >> /var/log/soal16-80.log 2>&1 &
-    sleep 1
+    if [ -x /root/tokyo3-core.sh ]; then
+        sh /root/tokyo3-core.sh
+    else
+        socat_bin=$(command -v socat)
+        nohup "$socat_bin" -T1 TCP-LISTEN:80,reuseaddr,fork "SYSTEM:echo Welcome to Tokyo3-Core" </dev/null >> /var/log/soal8-80.log 2>&1 &
+        sleep 1
+    fi
     test -n "$(ss -H -ltn 'sport = :80')"
 fi
 
@@ -55,6 +58,7 @@ chain=SOAL16_SCAN
 if ! iptables -w 5 -S "$chain" >/dev/null 2>&1; then
     iptables -w 5 -N "$chain"
 fi
+iptables -w 5 -F "$chain"
 
 ensure() {
     if ! iptables -w 5 -C "$chain" "$@" 2>/dev/null; then
@@ -62,7 +66,7 @@ ensure() {
     fi
 }
 
-ensure -j NFLOG --nflog-prefix 'SCAN-NERV ' --nflog-group 16016 --nflog-threshold 1
+ensure -j NFLOG --nflog-prefix 'SCAN-NERV: ' --nflog-group 16016 --nflog-threshold 1
 ensure -p tcp -j REJECT --reject-with tcp-reset
 
 set -- -s 10.82.4.51/32 -p tcp --syn -m multiport --dports 22,23,3306 -j "$chain"

@@ -6,28 +6,21 @@ if ! iptables -w 5 -S "$chain" >/dev/null 2>&1; then
     iptables -w 5 -N "$chain"
 fi
 
-ensure_rule() {
-    if ! iptables -w 5 -C "$chain" "$@" 2>/dev/null; then
-        iptables -w 5 -A "$chain" "$@"
-    fi
-}
-
-ensure_rule -i lo -j ACCEPT
-# Terima balasan untuk koneksi keluar Balthasar.
-ensure_rule -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT
-ensure_rule -s 10.82.4.58/32 -j ACCEPT
+iptables -w 5 -F "$chain"
+iptables -w 5 -A "$chain" -s 10.82.4.58/32 -j ACCEPT
 
 for pilot in 10.82.4.66 10.82.4.67 10.82.4.68 10.82.3.130; do
-    set -- -s "$pilot/32" -p tcp -m multiport --dports 5000,5001 -j ACCEPT
-    if ! iptables -w 5 -C "$chain" "$@" 2>/dev/null; then
-        iptables -w 5 -I "$chain" 4 "$@"
-    fi
+    iptables -w 5 -A "$chain" -s "$pilot/32" -j ACCEPT
 done
 
-ensure_rule -p tcp -j REJECT --reject-with tcp-reset
-ensure_rule -j DROP
+iptables -w 5 -A "$chain" -p tcp -j REJECT --reject-with tcp-reset
 
-if ! iptables -w 5 -C INPUT -j "$chain" 2>/dev/null; then
-    iptables -w 5 -I INPUT 1 -j "$chain"
+while iptables -w 5 -D INPUT -j "$chain" 2>/dev/null; do
+    :
+done
+
+set -- -p tcp -m multiport --dports 5000,5001 -j "$chain"
+if ! iptables -w 5 -C INPUT "$@" 2>/dev/null; then
+    iptables -w 5 -I INPUT 1 "$@"
 fi
-iptables -w 5 -P INPUT DROP
+iptables -w 5 -P INPUT ACCEPT

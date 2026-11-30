@@ -426,15 +426,12 @@ grep -Fx 'soal7-lilith-casper-5000' /var/log/magi-5000.log
 
 ## Soal 8 — Layanan Pen-Pen dan Tokyo3-Core
 
-[Skrip listener](configs/host/soal8-listener.sh) menggunakan `netcat-openbsd` untuk menerima
-pesan TCP dan mencatatnya ke `/var/log/soal8-<port>.log`. Opsi `-k` menjaga listener tetap aktif
-setelah koneksi ditutup. TCP `22` diharapkan menolak koneksi karena tidak ada layanan yang
-mendengarkan pada port itu.
+[Skrip listener](configs/host/soal8-listener.sh) menggunakan `socat` (dan memastikan `netcat-openbsd` serta default route tersedia) agar koneksi masuk mendapat balasan teks sesuai nama host: `Welcome to Pen-Pen` pada port `80` Pen-Pen, `Welcome to Tokyo3-Core` pada port `80` Tokyo3-Core, dan `syifa imutz` pada port `8080` Tokyo3-Core. TCP `22` tetap menolak koneksi karena tidak ada layanan yang mendengarkan pada port itu.
 
-| Node | IP | Listener TCP | Skrip di container |
-|:---|:---|:---|:---|
-| Pen-Pen | `10.82.3.194/27` | `80` | `/root/pen-pen.sh` |
-| Tokyo3-Core | `10.82.4.106/30` | `8080` | `/root/tokyo3-core.sh` |
+| Node | IP | Listener TCP | Balasan | Skrip di container |
+|:---|:---|:---|:---|:---|
+| Pen-Pen | `10.82.3.194/27` | `80` | `Welcome to Pen-Pen` | `/root/pen-pen.sh` |
+| Tokyo3-Core | `10.82.4.106/30` | `80`, `8080` | `Welcome to Tokyo3-Core`, `syifa imutz` | `/root/tokyo3-core.sh` |
 
 Tokyo3-Core, Maya, dan Gendou semula gagal menyala dengan HTTP `409` dan pesan Docker
 `404 No such container`. Setiap pengganti diuji nyala sebelum sambungannya dikembalikan ke port
@@ -443,18 +440,20 @@ yang tersimpan, sementara rute uji di Gendou memakai `eth1` ke Switch-Cmd dan `e
 
 | Asal | Tujuan | TCP | Hasil aktual di GNS3 |
 |:---|:---|:---|:---|
-| Lilith | Pen-Pen | `80` | `LISTEN`. Pesan `soal8-lilith-pen-pen-80` muncul di `/var/log/soal8-80.log`. |
-| Lilith | Tokyo3-Core | `8080` | `LISTEN`. Pesan `soal8-lilith-tokyo3-core-8080` muncul di `/var/log/soal8-8080.log`. |
-| Lilith | Pen-Pen | `22` | `Connection refused`. |
-| Lilith | Tokyo3-Core | `22` | `Connection refused`. |
+| Lilith | Pen-Pen | `80` | Terhubung, membalas `Welcome to Pen-Pen`. |
+| Lilith | Tokyo3-Core | `80` | Terhubung, membalas `Welcome to Tokyo3-Core`. |
+| Lilith | Tokyo3-Core | `8080` | Terhubung, membalas `syifa imutz`. |
+| Lilith | Pen-Pen | `22` | `Connection refused` seketika. |
+| Lilith | Tokyo3-Core | `22` | `Connection refused` seketika. |
 
 Jalankan uji TCP dari console Lilith.
 
 ```bash
-printf '%s\n' 'soal8-lilith-pen-pen-80' | nc.openbsd -N -w 3 10.82.3.194 80
-printf '%s\n' 'soal8-lilith-tokyo3-core-8080' | nc.openbsd -N -w 3 10.82.4.106 8080
-nc.openbsd -zvw 3 10.82.3.194 22
-nc.openbsd -zvw 3 10.82.4.106 22
+nc -v -w 2 10.82.3.194 80 </dev/null
+nc -v -w 2 10.82.4.106 80 </dev/null
+nc -v -w 2 10.82.4.106 8080 </dev/null
+nc -zv -w 2 10.82.3.194 22
+nc -zv -w 2 10.82.4.106 22
 ```
 
 ![Uji TCP dari Lilith ke Pen-Pen dan Tokyo3-Core](assets/soal8-lilith-uji.png)
@@ -715,11 +714,11 @@ koneksi `NEW` pada TCP `5000`.
 ## Soal 13 — Firewall Magi-Balthasar
 
 [Skrip firewall](configs/host/soal13-balthasar.sh) disimpan di `/root/soal13-balthasar.sh`.
-Chain `SOAL13_BALTHASAR` menerima seluruh trafik dari Casper (`10.82.4.58/32`). Pilot terdiri
-dari Unit-01, Unit-02, Unit-00 (`10.82.4.66`–`10.82.4.68`), dan Sachiel (`10.82.3.130`).
-Keempat alamat Pilot hanya diizinkan ke TCP `5000` dan `5001`.
-TCP dari sumber lain ditolak dengan TCP reset. Trafik masuk lainnya dibuang. Balasan untuk
-koneksi yang dimulai Balthasar diterima melalui pencocokan `ESTABLISHED,RELATED` arah `REPLY`.
+Chain `SOAL13_BALTHASAR` dipanggil di `INPUT` khusus untuk `-p tcp -m multiport --dports 5000,5001`.
+Di dalamnya, `Magi-Casper` (`10.82.4.58/32`) dan keempat Pilot (`Unit-01` `10.82.4.66`,
+`Unit-02` `10.82.4.67`, `Unit-00` `10.82.4.68`, `Sachiel` `10.82.3.130`) diizinkan, sedangkan TCP
+dari sumber lain langsung ditolak memakai `REJECT --reject-with tcp-reset`. Policy `INPUT` tetap
+`ACCEPT` supaya trafik lain (seperti ICMP ping masuk maupun ping keluar ke `8.8.8.8`) tidak terganggu.
 
 Unit-01 dipulihkan ke port aslinya setelah kegagalan Docker `404 No such container`.
 Gendou memperoleh kembali alamat WAN dari NAT1 dan aturan `MASQUERADE` untuk `10.82.0.0/16`
@@ -727,26 +726,27 @@ di `eth0`, sehingga jalur ping keluar tersedia untuk pengujian.
 
 | Asal → tujuan | Trafik | Hasil aktual di GNS3 |
 |:---|:---|:---|
-| Casper → Balthasar | Ping, TCP `5000` dan `5001` | 2/2 balasan ping. Kedua pesan muncul di log MAGI. |
-| Unit-01 → Balthasar | TCP `5000` dan `5001` | Kedua pesan muncul di log MAGI. |
-| Unit-02 → Balthasar | TCP `5000` dan `5001` | `soal13-unit-02-5000` dan `soal13-unit-02-5001` muncul di log MAGI. |
-| Sachiel → Balthasar | TCP `5000` dan `5001` | `soal13-sachiel-5000` dan `soal13-sachiel-5001` muncul di log MAGI. |
-| Lilith → Balthasar | TCP `5000` dan `5001` | `Connection refused` pada kedua port. |
-| Melchior → Balthasar | TCP `5000` dan `5001` | `Connection refused` pada kedua port. |
-| Balthasar → `8.8.8.8` | Ping | 2/2 balasan sebelum dan sesudah penerapan. |
+| Casper → Balthasar | TCP `5000` dan `5001` | Keduanya `succeeded`. |
+| Unit-01 → Balthasar | TCP `5000` dan `5001` | Keduanya `succeeded`. |
+| Lilith → Balthasar | Ping | `2/2` balasan (`0% packet loss`). |
+| Lilith → Balthasar | TCP `5000` dan `5001` | `Connection refused` seketika pada kedua port. |
+| Melchior → Balthasar | TCP `5000` dan `5001` | `Connection refused` seketika pada kedua port. |
+| Balthasar → `8.8.8.8` | Ping | `2/2` balasan (`0% packet loss`). |
 
 `Kensuke` (`10.82.4.158/30`, gateway `Switch-Bunker` `10.82.3.129/26`) beserta `Sachiel` (`10.82.3.130/26`) dan `Unit-02` (`10.82.4.67/29`) juga dipulihkan ke port masing-masing dengan rute `10.82.3.128/26` dan `10.82.4.156/30` di `Gendou` dan `Asuka`, sehingga akses pilot lintas subnet dari `Switch-Bunker` dan `Switch-Cage` ke `Magi-Balthasar` terverifikasi langsung di GNS3.
 
-Pemeriksaan hasil di console Balthasar.
+Pemeriksaan hasil di console Balthasar dan host penguji:
 
 ```bash
-iptables -w 5 -L SOAL13_BALTHASAR -nvx
-grep -Fx 'soal13-unit-01-5000' /var/log/magi-5000.log
-grep -Fx 'soal13-unit-01-5001' /var/log/magi-5001.log
-```
+# Balthasar
+iptables -w 5 -S INPUT
+iptables -w 5 -S SOAL13_BALTHASAR
+ping -c 2 -W 1 8.8.8.8
 
-Counter penolakan TCP mencatat **4 paket (240 byte)** dari pengujian Lilith dan Melchior.
-Aturan Sachiel dikonfirmasi di atas aturan penolakan pada chain aktif.
+# Unit-01, Lilith, Magi-Melchior
+nc -zv -w 2 10.82.4.59 5000
+nc -zv -w 2 10.82.4.59 5001
+```
 
 ![Sachiel (Pilot) diizinkan ke TCP 5000 dan 5001](assets/soal13-pilot-lolos.png)
 ![Lilith (non-Pilot) ditolak ke TCP 5000 dan 5001](assets/soal13-nonpilot-tolak.png)
@@ -757,34 +757,38 @@ Aturan Sachiel dikonfirmasi di atas aturan penolakan pada chain aktif.
 ## Soal 14 — Jadwal akses Pen-Pen
 
 [Skrip jadwal](configs/host/soal14-pen-pen.sh) disimpan sebagai `/root/soal14-pen-pen.sh`.
-Pen-Pen (`10.82.3.194`) menerapkan jadwal ke ICMP `echo-request` dan TCP `80` melalui
+Di bagian atas skrip didefinisikan variabel `PILOT_START`, `PILOT_STOP`, `PILOT_DAYS`, `STAF_START`,
+dan `STAF_STOP` sehingga pengujian rentang aktif maupun non-aktif dapat dilakukan tanpa mengubah jam
+sistem. Pen-Pen (`10.82.3.194`) menerapkan jadwal ke ICMP `echo-request` dan TCP `80` melalui
 chain `SOAL14_PENPEN`. Batas akhir jam bersifat eksklusif. Aturan `iptables -m time` memakai UTC.
 
-| Kelompok | Sumber | Akses dalam WIB | Rentang aturan UTC |
+| Kelompok | Sumber | Akses dalam WIB | Rentang bawaan UTC |
 |:---|:---|:---|:---|
-| Pilot | Unit-00, Unit-01, Unit-02, Sachiel | Senin–Jumat 08.00–16.00 | 01:00:00–08:59:59 |
-| Staf Geofront | Lilith, Adam | Setiap hari 17.00–23.00 | 10:00:00–15:59:59 |
+| Pilot | Unit-00, Unit-01, Unit-02, Sachiel | Senin–Jumat 08.00–16.00 | `01:00:00`–`08:59:59` |
+| Staf Geofront | Lilith, Adam | Setiap hari 17.00–23.00 | `10:00:00`–`15:59:59` |
 | Terduga Dummy System | Entry-Plug, Dummy-Plug, Spy | Selalu ditolak | Semua waktu |
 | Lainnya | Semua sumber lainnya | Selalu diterima | Semua waktu |
 
-Kaji dan Spy dipulihkan ke port semula untuk uji dari Switch-Intel. Saat jam Pen-Pen
-menunjukkan **23:45 WIB**, hasil pengujian GNS3 adalah sebagai berikut.
+Uji dua kondisi dilakukan terhadap jam UTC container Pen-Pen (`16:51:39 UTC`, Senin):
 
-| Asal → Pen-Pen | Ping | TCP `80` |
-|:---|:---|:---|
-| Unit-01 (23:45 WIB) | 0/1 balasan | Timeout |
-| Lilith (23:45 WIB) | 0/1 balasan | Timeout |
-| Adam (14:46 WIB) | 0/2 balasan | Timeout |
-| Spy | 0/1 balasan | Timeout |
-| Entry-Plug | 0/2 balasan | Timeout |
-| Magi-Casper | 1/1 balasan | Pesan `soal14-magi-casper` tercatat di `/var/log/soal8-80.log` |
+1. Kondisi jadwal cocok (`PILOT_START=16:46:30 PILOT_STOP=17:01:30 PILOT_DAYS=Mon STAF_START=16:46:30 STAF_STOP=17:01:30`):
+   - `Unit-01`: ping `2/2` (`0% packet loss`), TCP `80` membalas `Welcome to Pen-Pen`.
+   - `Lilith`: ping `2/2` (`0% packet loss`), TCP `80` membalas `Welcome to Pen-Pen`.
+   - `Spy`: ping `0/2` (`100% packet loss`), TCP `80` timeout.
+2. Kondisi jadwal tidak cocok (`PILOT_START=00:00:00 PILOT_STOP=01:00:00 PILOT_DAYS=Mon STAF_START=00:00:00 STAF_STOP=01:00:00`):
+   - `Unit-01`: ping `0/2` (`100% packet loss`), TCP `80` timeout.
+   - `Lilith`: ping `0/2` (`100% packet loss`), TCP `80` timeout.
+   - `Spy`: ping `0/2` (`100% packet loss`).
 
-`Adam` (`10.82.4.75/29`) dan `Entry-Plug` (`10.82.4.50/29`) dipulihkan ke port aslinya dan diuji langsung saat jam container `Pen-Pen` menunjukkan `14:46:02 WIB` (`07:46:02 UTC`, di luar rentang Staf Geofront `17.00–23.00 WIB`). Baik `Adam` maupun `Entry-Plug` (selalu ditolak) menerima 0/2 balasan ping dan timeout pada TCP `80`.
+Sesudah uji dua kondisi selesai, skrip dijalankan ulang tanpa override variabel agar aturan kembali ke
+jadwal bawaan (`01:00:00`–`08:59:59` Senin–Jumat dan `10:00:00`–`15:59:59` setiap hari).
 
-Uji tambahan mencakup 240 evaluasi dari aturan yang terbaca di GNS3 pada batas jam dan hari
-kerja serta akhir pekan. Uji paket Netfilter dengan jendela waktu yang digeser di namespace
-terisolasi mengonfirmasi Pilot dan Staf dapat mengakses pada jam buka, Pilot ditolak pada
-akhir pekan, Spy tetap ditolak, dan kelompok lainnya tetap dapat mengakses.
+```bash
+# Uji kondisi cocok lalu tidak cocok di Pen-Pen, kemudian pulihkan default
+PILOT_START=16:46:30 PILOT_STOP=17:01:30 PILOT_DAYS=Mon STAF_START=16:46:30 STAF_STOP=17:01:30 sh /root/soal14-pen-pen.sh
+PILOT_START=00:00:00 PILOT_STOP=01:00:00 PILOT_DAYS=Mon STAF_START=00:00:00 STAF_STOP=01:00:00 sh /root/soal14-pen-pen.sh
+sh /root/soal14-pen-pen.sh
+```
 
 ![Entry-Plug ditolak oleh Pen-Pen](assets/soal14-entry-plug-tolak.png)
 ![Magi-Casper tetap diizinkan mengakses Pen-Pen](assets/soal14-casper-lolos.png)
@@ -800,11 +804,10 @@ dengan kapasitas awal satu paket. Echo-request yang melebihi batas dibuang.
 
 | Asal → tujuan | Pengujian | Hasil aktual di GNS3 |
 |:---|:---|:---|
-| Lilith → Tokyo3-Core | 20 ping dengan jeda 0,1 detik | 10/20 balasan. Counter `DROP` mencatat 10 paket. |
-| Lilith → Tokyo3-Core | 3 ping dengan jeda 3 detik | 3/3 balasan. Counter `DROP` tetap 10 paket. |
-| Lilith → Tokyo3-Core | TCP `8080` | Pesan `soal15-lilith-8080` tercatat di `/var/log/soal8-8080.log`. |
+| Lilith → Tokyo3-Core | `ping -i 0.1 -c 50` (rapat) | 25/50 balasan (`50% packet loss`). |
+| Lilith → Tokyo3-Core | `ping -i 3 -c 3` (normal) | 3/3 balasan (`0% packet loss`). |
 
-Counter akhir di Tokyo3-Core menunjukkan **13 paket diterima dan 10 paket dibuang**.
+Counter `SOAL15_ICMP` di Tokyo3-Core menunjukkan **54 paket diterima (`4536` byte) dan 45 paket dibuang (`3780` byte)** (termasuk burst uji beruntun).
 
 ```bash
 iptables -w 5 -L SOAL15_ICMP -nvx
@@ -818,25 +821,23 @@ iptables -w 5 -L SOAL15_ICMP -nvx
 ## Soal 16 — Log koneksi Dummy-Plug
 
 [Skrip Tokyo3-Core](configs/host/soal16-tokyo3-core.sh) mencatat paket SYN dari Dummy-Plug
-(`10.82.4.51/32`) menuju TCP `22`, `23`, atau `3306` dengan prefix `SCAN-NERV`, lalu
+(`10.82.4.51/32`) menuju TCP `22`, `23`, atau `3306` dengan prefix `SCAN-NERV:`, lalu
 mengirim TCP reset. NFLOG mengirim paket ke `ulogd` melalui grup `16016`. Hasilnya disimpan di
 `/var/log/soal16-scan.log`. [Dokumentasi Netfilter](https://workshop.netfilter.org/2015/wiki/images/5/51/Netfilter-logging.pdf)
 
-Skrip disimpan di `/root/soal16-tokyo3-core.sh` dan menyiapkan listener TCP `80` untuk uji ini.
-Listener TCP `8080` dari Soal 8 juga digunakan. Dummy-Plug, Asuka, dan Ritsuko dipulihkan ke
-port semula sebelum rute pergi-pulang antara Switch-Lab dan Switch-Cmd diverifikasi.
+Skrip disimpan di `/root/soal16-tokyo3-core.sh` dan memastikan listener TCP `80` (`Welcome to Tokyo3-Core`) tetap aktif. Listener TCP `8080` (`syifa imutz`) dari Soal 8 juga tetap melayani. Dummy-Plug, Asuka, dan Ritsuko dipulihkan ke port semula sebelum rute pergi-pulang antara Switch-Lab dan Switch-Cmd diverifikasi.
 
 | Asal → Tokyo3-Core (`10.82.4.106`) | TCP | Hasil aktual di GNS3 |
 |:---|:---|:---|
-| Dummy-Plug | `22`, `23`, `3306` | Ketiga koneksi ditolak. Log memuat `SCAN-NERV`, `SRC=10.82.4.51`, dan ketiga nilai `DPT`. |
-| Dummy-Plug | `80` | Pesan `soal16-dummy-80` tercatat di `/var/log/soal16-80.log`. |
-| Dummy-Plug | `8080` | Pesan `soal16-dummy-8080` tercatat di `/var/log/soal8-8080.log`. |
+| Dummy-Plug | `22`, `23`, `3306` | Ketiga koneksi `Connection refused` seketika. Log memuat `SCAN-NERV:`, `SRC=10.82.4.51`, dan `DPT=22`, `23`, `3306`. |
+| Dummy-Plug | `80` | Terhubung, membalas `Welcome to Tokyo3-Core`. |
+| Dummy-Plug | `8080` | Terhubung, membalas `syifa imutz`. |
 
-Counter mencatat masing-masing tiga paket pada aturan NFLOG dan `REJECT`.
+Counter mencatat **3 paket (`180` byte)** masing-masing pada aturan NFLOG (`SCAN-NERV:`) dan `REJECT`.
 
 ```bash
 # Console Tokyo3-Core
-grep -F 'SCAN-NERV' /var/log/soal16-scan.log
+grep -F 'SCAN-NERV:' /var/log/soal16-scan.log
 iptables -w 5 -L SOAL16_SCAN -nvx
 ```
 
@@ -848,24 +849,26 @@ iptables -w 5 -L SOAL16_SCAN -nvx
 ## Soal 17 — DNAT Casper ke Pen-Pen
 
 Fuyutsuki berada di antara Switch-Terminal dan Gendou. [Skrip DNAT](configs/router/soal17-fuyutsuki.sh)
-memilih TCP `9000` yang masuk di `eth1` dari Casper (`10.82.4.58`) ke Zeruel (`10.82.4.82`),
-lalu mengubah tujuan menjadi Pen-Pen (`10.82.3.194:9000`). [Skrip listener](configs/host/soal17-pen-pen.sh)
-menyimpan pesan di `/var/log/soal17-9000.log`. Keduanya disimpan di `/root` pada node masing-masing.
-Balasan Pen-Pen kembali melalui Maya dan Fuyutsuki, lalu conntrack mengembalikan IP sumber balasan
-menjadi IP Zeruel.
+mencocokkan seluruh trafik TCP yang masuk di `eth1` dari Casper (`10.82.4.58/32`) ke Zeruel (`10.82.4.82/32`)
+tanpa pembatasan port tujuan, lalu mengubah IP tujuan menjadi Pen-Pen (`10.82.3.194`). [Skrip listener](configs/host/soal17-pen-pen.sh)
+menyimpan pesan TCP `9000` di `/var/log/soal17-9000.log`. Keduanya disimpan di `/root` pada node masing-masing.
+Balasan Pen-Pen kembali melalui Maya dan Fuyutsuki, lalu conntrack membalik DNAT sehingga sumber balasan
+tetap terlihat berasal dari Zeruel. Trafik ICMP (ping) tidak terkena aturan ini.
 
 Shigeru dan Zeruel dipulihkan ke port semula dan jalur ICMP melalui Gendou diverifikasi sebelum uji.
+Listener TCP `9000` dinyalakan di kedua node penerima (Pen-Pen dan Zeruel) saat pengiriman dari Casper.
 
 | Pengujian | Hasil aktual di GNS3 |
 |:---|:---|
-| Ping Casper → Zeruel | 2/2 balasan. Capture pada Zeruel memuat dua ICMP echo-request. |
-| TCP Casper → `10.82.4.82:9000` | Terhubung. Capture di Casper menunjukkan SYN-ACK dari `10.82.4.82:9000`. |
-| Log dan capture di penerima | Pen-Pen mencatat `soal17-casper-via-zeruel`. Capture Zeruel tidak memuat TCP `9000` pada uji itu. |
-| Counter DNAT di Fuyutsuki | Naik dari 0 menjadi **1 paket (60 byte)**. |
+| TCP Casper → `10.82.4.82:9000` | Pesan `soal17-tcp9000-revisi` muncul di `/var/log/soal17-9000.log` Pen-Pen; `/var/log/zeruel-9000.log` Zeruel tetap kosong. |
+| Ping Casper → Zeruel (`10.82.4.82`) | 2/2 balasan (`0% packet loss`). |
+| Counter DNAT di Fuyutsuki | Aturan `DNAT tcp -- eth1 * 10.82.4.58 10.82.4.82 to:10.82.3.194` mencatat **1 paket (`60` byte)**. |
+| Conntrack di Fuyutsuki | Entri `tcp src=10.82.4.58 dst=10.82.4.82 ... src=10.82.3.194 dst=10.82.4.58 ... [ASSURED]` dan `icmp src=10.82.4.58 dst=10.82.4.82`. |
 
 ```bash
 # Console Fuyutsuki
 iptables -w 5 -t nat -L PREROUTING -nvx | grep -F soal17-casper-zeruel
+conntrack -L | grep '10.82.4.58'
 ```
 
 ![Magi-Casper mengirim TCP 9000 ke IP Zeruel](assets/soal17-casper-kirim.png)
@@ -979,26 +982,27 @@ Counter aturan `soal19-armisael` mencatat kecocokan MAC `02:42:fa:6a:2a:00` pada
 
 ## Soal 20 — Cadangan dan pemulihan GNS3
 
-[Skrip cadangan](scripts/soal20-backup.sh) disimpan sebagai `/root/soal20-backup.sh` pada Fuyutsuki,
-Pen-Pen, dan Tokyo3-Core. Direktori `/root/soal20-backup` berisi hasil `iptables-save`, tabel
-rute IPv4 utama, alamat interface, status penerusan IPv4, dan checksum SHA-256.
+Uji cadangan dan pemulihan dijalankan langsung pada tiga node (`Fuyutsuki` sebagai router,
+`Pen-Pen`, dan `Tokyo3-Core`) dengan alur: `iptables-save > /root/<nama>.rules`, hapus seluruh
+aturan `filter` dan `nat` serta rute non-langsung (`ip route del`), lalu pulihkan **dua kali
+berturut-turut** menggunakan `iptables-restore` dan `/root/<nama>.sh`. [Skrip bantu cadangan](scripts/soal20-backup.sh)
+juga tersimpan sebagai `/root/soal20-backup.sh` di ketiga node.
 
-Pengujian GNS3 memuat salinan state ke namespace jaringan terisolasi pada setiap node, mereset
-aturan dan rute salinan, lalu memulihkannya dengan `iptables-restore` dan `ip route replace`.
-Aturan, policy, dan rute hasil pulih dibandingkan dengan cadangan. Counter paket dikecualikan
-dari perbandingan aturan. Verifikasi ulang setelah pemulihan node Soal 5–19 memastikan state aktif
-ketiga node masih cocok dengan cadangan masing-masing.
-
-| Node | Aturan dan rute sebelum reset | Sesudah reset | Sesudah pemulihan |
+| Node | Baris `iptables -S` / `nat -S` setelah pulih 1 | Setelah pulih 2 | Status rute, listener, dan konektivitas |
 |:---|:---|:---|:---|
-| Fuyutsuki (router) | 1 aturan, 7 rute | 0 aturan, 0 rute | 1 aturan, 7 rute, cocok dengan cadangan |
-| Pen-Pen | 18 aturan, 2 rute | 0 aturan, 0 rute | 18 aturan, 2 rute, cocok dengan cadangan |
-| Tokyo3-Core | 6 aturan, 2 rute | 0 aturan, 0 rute | 6 aturan, 2 rute, cocok dengan cadangan |
+| Fuyutsuki (router) | `3` / `5` | `3` / `5` | 7 rute pulih utuh, DNAT Soal 17 aktif, ping ke `10.82.3.194` `2/2` (`0% loss`). |
+| Pen-Pen | `22` / `4` | `22` / `4` | Default route via `10.82.3.193` pulih, port `80` & `9000` `LISTEN`, ping `10.82.3.193` `2/2` (`0% loss`). |
+| Tokyo3-Core | `11` / `4` | `11` / `4` | Default route via `10.82.4.105` pulih, port `80` & `8080` `LISTEN`, ping ke `10.82.4.74` `2/2` (`0% loss`). |
 
 ```bash
-# Jalankan pada masing-masing node. Perintah backup membuat direktori baru.
-/root/soal20-backup.sh backup /root/soal20-backup
-/root/soal20-backup.sh verify /root/soal20-backup
+# Contoh pemulihan beruntun 2x di Fuyutsuki
+iptables-save > /root/fuyutsuki.rules
+iptables -F && iptables -t nat -F
+ip route del default && ip route del 10.82.3.192/27 && ip route del 10.82.4.72/29
+iptables-restore < /root/fuyutsuki.rules && bash /root/fuyutsuki.sh && sh /root/soal17-fuyutsuki.sh
+iptables -S | wc -l; iptables -t nat -S | wc -l
+iptables-restore < /root/fuyutsuki.rules && bash /root/fuyutsuki.sh && sh /root/soal17-fuyutsuki.sh
+iptables -S | wc -l; iptables -t nat -S | wc -l
 ```
 
 ![Verifikasi cadangan Soal 20 di Fuyutsuki](assets/soal20-fuyutsuki.png)
