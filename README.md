@@ -1013,9 +1013,9 @@ Sesudah uji namespace terisolasi awal, state aktif pada ketiga node masih cocok 
 `soal20-casper-pen-pen` diterima Pen-Pen pada TCP `80`, dan `soal20-lilith-tokyo` diterima Tokyo3-Core
 pada TCP `8080`.
 
-[Unduh ekspor portabel K-37-MODUL-5](K-37-MODUL-5.gns3project). Arsip final (`221.390` byte) terverifikasi
+[Unduh ekspor portabel K-37-MODUL-5](K-37-MODUL-5.gns3project). Arsip final (`231.106` byte) terverifikasi
 memuat **60 node, 59 link**, skrip konfigurasi persisten tiap tahap, serta ketiga cadangan Soal 20. Riwayat
-shell (35 berkas `.bash_history`) dipisahkan ke arsip privat sehingga salinan untuk GitHub hanya memuat
+shell (`36` berkas `.bash_history`) dipisahkan ke arsip privat sehingga salinan untuk GitHub hanya memuat
 konfigurasi yang diperlukan untuk praktikum.
 
 Sesudah ekspor final, seluruh **29 node Docker** (11 router: Gendou, Fuyutsuki, Toji, Maya, Misato, Kaji,
@@ -1028,7 +1028,7 @@ rute, aturan firewall, sysctl, dan listener. Smoke test ujung ke ujung pasca-pem
 - **Soal 7–8 & 12**: `Unit-00 → Magi-casper` TCP `5000` tercatat (`final-smoke-unit-casper`) sementara ping ditolak (0/2 balasan).
 - **Soal 13**: `Sachiel` dan `Unit-02` terhubung ke `Magi-Balthasar` TCP `5000` dan `5001` (`final-smoke-sachiel-*`, `final-smoke-unit02-*`), sedangkan `Lilith → Magi-Balthasar:5000` ditolak (`Connection refused`).
 - **Soal 14**: `Entry-Plug → Pen-Pen` ditolak (0/2 ping, TCP `80` timeout), sedangkan `Magi-casper → Pen-Pen:80` tercatat (`final-smoke-casper-pen-pen`).
-- **Soal 15–16**: `Lilith → Tokyo3-Core:8080` tercatat (`final-smoke-lilith-tokyo`); `Dummy-Plug → Tokyo3-Core:22` ditolak (`Connection refused`) dan tercatat di `/var/log/soal16-scan.log` dengan prefix `SCAN-NERV`.
+- **Soal 15–16**: `Lilith → Tokyo3-Core:8080` tercatat (`final-smoke-lilith-tokyo`); `Dummy-Plug → Tokyo3-Core:22` ditolak (`Connection refused`) dan tercatat di `/var/log/soal16-scan.log` dengan prefix `SCAN-NERV:`.
 - **Soal 17**: `Magi-casper → 10.82.4.82:9000` dialihkan Fuyutsuki ke `Pen-Pen` (`/var/log/soal17-9000.log` mencatat `final-smoke-casper-dnat`).
 - **Soal 18–19**: `Magi-casper → Zeruel` menerima 2/2 balasan ping, `Lilith → Zeruel` menerima 0/2 balasan, `Armisael` menerima 0/1 balasan ke gateway, `Zeruel`, `Lilith`, dan `8.8.8.8`, sedangkan `Zeruel → Lilith` menerima 2/2 balasan.
 
